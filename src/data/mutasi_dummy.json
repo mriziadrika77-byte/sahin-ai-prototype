@@ -1,0 +1,113 @@
+[
+  {
+    "id": "MUT-001",
+    "bank": "BCA",
+    "tanggal": "2026-12-20",
+    "waktu": "09:05:12",
+    "namaPengirim": "Siti Aminah",
+    "nominal": 185000,
+    "noReferensi": "BCA-20261220-00185",
+    "keterangan": "Transfer m-BCA a.n. Siti Aminah",
+    "tipe": "KREDIT"
+  },
+  {
+    "id": "MUT-002",
+    "bank": "Mandiri",
+    "tanggal": "2026-12-20",
+    "waktu": "09:08:45",
+    "namaPengirim": "Hendra Wijaya",
+    "nominal": 620000,
+    "noReferensi": "MDR-20261220-00620",
+    "keterangan": "Livin' by Mandiri - Paket Katering",
+    "tipe": "KREDIT"
+  },
+  {
+    "id": "MUT-003",
+    "bank": "BRI",
+    "tanggal": "2026-12-20",
+    "waktu": "08:52:19",
+    "namaPengirim": "Dewi Lestari",
+    "nominal": 125000,
+    "noReferensi": "BRI-20261220-00125",
+    "keterangan": "BRImo Transfer Masuk",
+    "tipe": "KREDIT"
+  },
+  {
+    "id": "MUT-004",
+    "bank": "SeaBank",
+    "tanggal": "2026-12-20",
+    "waktu": "08:40:03",
+    "namaPengirim": "Rizky Pratama",
+    "nominal": 245000,
+    "noReferensi": "SEA-20261220-00245",
+    "keterangan": "Transfer SeaBank Instan",
+    "tipe": "KREDIT"
+  },
+  {
+    "id": "MUT-005",
+    "bank": "DANA",
+    "tanggal": "2026-12-20",
+    "waktu": "08:25:44",
+    "namaPengirim": "Nadia Putri",
+    "nominal": 95000,
+    "noReferensi": "DNA-20261220-00095",
+    "keterangan": "DANA Bisnis QRIS/Transfer",
+    "tipe": "KREDIT"
+  },
+  {
+    "id": "MUT-006",
+    "bank": "GoPay",
+    "tanggal": "2026-12-20",
+    "waktu": "08:11:30",
+    "namaPengirim": "Fajar Nugroho",
+    "nominal": 150000,
+    "noReferensi": "GPY-20261220-00150",
+    "keterangan": "GoPay Transfer Masuk",
+    "tipe": "KREDIT"
+  },
+  {
+    "id": "MUT-007",
+    "bank": "BCA",
+    "tanggal": "2026-12-20",
+    "waktu": "07:55:10",
+    "namaPengirim": "Koperasi Berkah",
+    "nominal": 410000,
+    "noReferensi": "BCA-20261220-00410",
+    "keterangan": "KlikBCA Bisnis - Batch Order",
+    "tipe": "KREDIT"
+  },
+  {
+    "id": "MUT-008",
+    "bank": "Mandiri",
+    "tanggal": "2026-12-20",
+    "waktu": "07:32:18",
+    "namaPengirim": "Anisa Rahma",
+    "nominal": 275000,
+    "noReferensi": "MDR-20261220-00275",
+    "keterangan": "BI-FAST Mandiri",
+    "tipe": "KREDIT"
+  },
+  {
+    "id": "MUT-009",
+    "bank": "BRI",
+    "tanggal": "2026-12-20",
+    "waktu": "07:15:05",
+    "namaPengirim": "Wahyu Setiawan",
+    "nominal": 310000,
+    "noReferensi": "BRI-20261220-00310",
+    "keterangan": "BRImo DP Pesanan",
+    "tipe": "KREDIT"
+  },
+  {
+    "id": "MUT-010",
+    "bank": "SeaBank",
+    "tanggal": "2026-12-20",
+    "waktu": "06:58:50",
+    "namaPengirim": "Maya Sari",
+    "nominal": 165000,
+    "noReferensi": "SEA-20261220-00165",
+    "keterangan": "Transfer SeaBank",
+    "tipe": "KREDIT"
+  }
+]
+
