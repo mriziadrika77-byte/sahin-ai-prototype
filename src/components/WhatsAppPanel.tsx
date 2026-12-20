@@ -9,6 +9,9 @@ import {
   Bot,
   Clock,
   FileCheck2,
+  Loader2,
+  Sparkles,
+  AlertTriangle,
 } from "lucide-react";
 import { BankName, ChatMessage } from "@/types/sahin";
 import { computeSimpleHash, VerificationInput } from "@/lib/verification";
@@ -18,6 +21,11 @@ interface WhatsAppPanelProps {
   messages: ChatMessage[];
   onSubmitProof: (input: VerificationInput) => void;
   isProcessing: boolean;
+}
+
+interface OcrNotice {
+  type: "success" | "warning" | "error";
+  message: string;
 }
 
 const BANKS: BankName[] = ["BCA", "Mandiri", "BRI", "SeaBank", "DANA", "GoPay"];
@@ -36,19 +44,97 @@ export function WhatsAppPanel({
   const [uploadedPreview, setUploadedPreview] = useState<string | null>(null);
   const [uploadedHash, setUploadedHash] = useState<string | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [ocrNoReferensi, setOcrNoReferensi] = useState<string | null>(null);
+  const [isScanningOcr, setIsScanningOcr] = useState(false);
+  const [ocrNotice, setOcrNotice] = useState<OcrNotice | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
     setUploadedFileName(file.name);
+    setOcrNotice(null);
+    setOcrNoReferensi(null);
 
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const dataUrl = reader.result as string;
       setUploadedPreview(dataUrl);
-      setUploadedHash(computeSimpleHash(`${file.name}:${file.size}:${dataUrl.slice(0, 128)}`));
+      setUploadedHash(
+        computeSimpleHash(`${file.name}:${file.size}:${dataUrl.slice(0, 128)}`)
+      );
+
+      const imageBase64 = dataUrl.split(",")[1];
+      if (!imageBase64) return;
+
+      setIsScanningOcr(true);
+      try {
+        const res = await fetch("/api/ocr", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            imageBase64,
+            mimeType: file.type || "image/jpeg",
+          }),
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          setOcrNotice({
+            type: "error",
+            message: data.error || "Gagal memindai struk dengan Gemini OCR.",
+          });
+          return;
+        }
+
+        if (data.isReceipt === false) {
+          setOcrNotice({
+            type: "warning",
+            message: `Bukan bukti transfer: ${data.alasan || "Gambar tidak dikenali sebagai struk pembayaran."
+              }`,
+          });
+          setUploadedPreview(null);
+          setUploadedHash(null);
+          setUploadedFileName(null);
+          if (fileInputRef.current) fileInputRef.current.value = "";
+          return;
+        }
+
+        if (typeof data.nominal === "number" && data.nominal > 0) {
+          setNominalText(String(Math.round(data.nominal)));
+        }
+        if (data.bank && BANKS.includes(data.bank as BankName)) {
+          setBank(data.bank as BankName);
+        }
+        if (typeof data.namaPengirim === "string" && data.namaPengirim.trim()) {
+          setNamaPemesan(data.namaPengirim.trim());
+        }
+        if (typeof data.noReferensi === "string" && data.noReferensi.trim()) {
+          setOcrNoReferensi(data.noReferensi.trim());
+        }
+
+        const nominalLabel =
+          typeof data.nominal === "number" && data.nominal > 0
+            ? formatRupiah(Math.round(data.nominal))
+            : "Nominal tidak terbaca";
+        const bankLabel = data.bank || "Bank tidak terdeteksi";
+
+        setOcrNotice({
+          type: "success",
+          message: `OCR Gemini terbaca: ${nominalLabel} (${bankLabel})${data.namaPengirim ? ` • a.n. ${data.namaPengirim}` : ""
+            }`,
+        });
+      } catch {
+        setOcrNotice({
+          type: "error",
+          message: "Koneksi ke layanan OCR gagal. Data bisa tetap diisi manual.",
+        });
+      } finally {
+        setIsScanningOcr(false);
+      }
     };
     reader.readAsDataURL(file);
   };
@@ -58,9 +144,12 @@ export function WhatsAppPanel({
     const nominal = parseInt(nominalText.replace(/\D/g, ""), 10) || 0;
     if (!namaPemesan.trim() || !jenisPesanan.trim() || nominal <= 0) return;
 
-    const noReferensi = `${bank.slice(0, 3).toUpperCase()}-20261220-${String(
-      nominal
-    ).padStart(5, "0")}`;
+    const noReferensi =
+      ocrNoReferensi ||
+      `${bank.slice(0, 3).toUpperCase()}-20261220-${String(nominal).padStart(
+        5,
+        "0"
+      )}`;
 
     const preview =
       uploadedPreview ||
@@ -69,11 +158,12 @@ export function WhatsAppPanel({
         nominal,
         namaPengirim: namaPemesan,
         noReferensi,
-        waktu: new Date().toLocaleTimeString("id-ID", {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-        }) + " WIB",
+        waktu:
+          new Date().toLocaleTimeString("id-ID", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+          }) + " WIB",
       });
 
     const hash =
@@ -93,10 +183,12 @@ export function WhatsAppPanel({
       isDP,
     });
 
-    // Reset uploaded file after submit
+    // Reset uploaded file & OCR state after submit
     setUploadedPreview(null);
     setUploadedHash(null);
     setUploadedFileName(null);
+    setOcrNoReferensi(null);
+    setOcrNotice(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
@@ -116,7 +208,11 @@ export function WhatsAppPanel({
               </span>
             </div>
             <p className="text-[11px] text-emerald-100/90">
-              {isProcessing ? "Sahin AI sedang memverifikasi..." : "Online • Balas otomatis 24/7"}
+              {isProcessing
+                ? "Sahin AI sedang memverifikasi..."
+                : isScanningOcr
+                  ? "Membaca struk dengan Gemini OCR..."
+                  : "Online • Balas otomatis 24/7"}
             </p>
           </div>
         </div>
@@ -153,11 +249,10 @@ export function WhatsAppPanel({
               className={`flex ${isBuyer ? "justify-end" : "justify-start"}`}
             >
               <div
-                className={`max-w-[85%] rounded-xl px-3 py-2 shadow-xs text-xs leading-relaxed ${
-                  isBuyer
+                className={`max-w-[85%] rounded-xl px-3 py-2 shadow-xs text-xs leading-relaxed ${isBuyer
                     ? "bg-[#DCF8C6] text-slate-800 rounded-tr-none"
                     : "bg-white text-slate-800 rounded-tl-none border border-slate-200/70"
-                }`}
+                  }`}
               >
                 {!isBuyer && (
                   <div className="flex items-center gap-1 text-[10px] font-bold text-[#0F766E] mb-1">
@@ -214,6 +309,24 @@ export function WhatsAppPanel({
         onSubmit={handleSubmit}
         className="bg-[#F0F2F5] border-t border-slate-200 p-3 space-y-2.5 shrink-0"
       >
+        {ocrNotice && (
+          <div
+            className={`flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border ${ocrNotice.type === "success"
+                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                : ocrNotice.type === "warning"
+                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                  : "bg-rose-50 text-rose-800 border-rose-200"
+              }`}
+          >
+            {ocrNotice.type === "success" ? (
+              <Sparkles className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-600" />
+            ) : (
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            )}
+            <span>{ocrNotice.message}</span>
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
@@ -281,15 +394,22 @@ export function WhatsAppPanel({
               type="file"
               accept="image/*"
               onChange={handleFileChange}
+              disabled={isScanningOcr}
               className="hidden"
               id="receipt-upload"
             />
             <label
               htmlFor="receipt-upload"
-              className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-xs font-medium text-slate-700 cursor-pointer truncate"
-              title="Upload gambar bukti transfer (opsional, otomatis dibuatkan jika kosong)"
+              className={`w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-xs font-medium text-slate-700 truncate ${isScanningOcr ? "opacity-60 cursor-wait" : "cursor-pointer"
+                }`}
+              title="Upload gambar bukti transfer untuk auto-OCR Gemini"
             >
-              {uploadedFileName ? (
+              {isScanningOcr ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 text-[#0F766E] animate-spin shrink-0" />
+                  <span>Membaca OCR...</span>
+                </>
+              ) : uploadedFileName ? (
                 <>
                   <FileCheck2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                   <span className="truncate">{uploadedFileName}</span>
@@ -328,7 +448,7 @@ export function WhatsAppPanel({
 
           <button
             type="submit"
-            disabled={isProcessing}
+            disabled={isProcessing || isScanningOcr}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition cursor-pointer"
           >
             <Send className="w-3.5 h-3.5" />
@@ -339,4 +459,3 @@ export function WhatsAppPanel({
     </section>
   );
 }
-
