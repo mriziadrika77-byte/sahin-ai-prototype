@@ -1,14 +1,17 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { GlobalHeader } from "@/components/GlobalHeader";
 import { WhatsAppPanel } from "@/components/WhatsAppPanel";
 import { SellerDashboard } from "@/components/SellerDashboard";
+import { LiveAuthGate } from "@/components/LiveAuthGate";
 import {
   ChatMessage,
+  LiveChatMessageRecord,
   PresetId,
   SalesRecord,
   VerificationResult,
+  WhatsAppStatusResponse,
 } from "@/types/sahin";
 import {
   getPresetConfig,
@@ -22,7 +25,7 @@ const INITIAL_MESSAGES: ChatMessage[] = [
   {
     id: "sys-1",
     sender: "system",
-    text: "🔒 Chat terhubung dengan Sahin AI (Akses Read-Only SNAP BI • Tanpa PIN/OTP)",
+    text: "🔒 Chat terhubung dengan Sahin AI (+62 851-7539-7197 • Fonnte & Gemini AI • Read-Only SNAP BI)",
     timestamp: "09:00",
   },
   {
@@ -33,7 +36,30 @@ const INITIAL_MESSAGES: ChatMessage[] = [
   },
 ];
 
+interface LiveTransactionPayload {
+  id: string;
+  provider: string;
+  senderPhone: string;
+  senderName: string;
+  caption: string;
+  verification: VerificationResult;
+  status:
+    | "AUTO_APPROVED"
+    | "PENDING_RECHECK"
+    | "HOLD_FOR_HUMAN_APPROVAL"
+    | "APPROVED_BY_OWNER"
+    | "REJECTED_BY_OWNER";
+}
+
 export default function HomePage() {
+  const [waStatus, setWaStatus] = useState<WhatsAppStatusResponse | null>(null);
+
+  // Admin auth state (modal-based, never hides the main layout)
+  const [authConfigured, setAuthConfigured] = useState<boolean>(true);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
+
+  // Unified Chat & Dashboard state
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [salesRecords, setSalesRecords] = useState<SalesRecord[]>([]);
   const [seenHashes, setSeenHashes] = useState<Record<string, string>>({});
@@ -47,7 +73,12 @@ export default function HomePage() {
   const [fraudCount, setFraudCount] = useState(0);
   const [fraudAmount, setFraudAmount] = useState(0);
   const [mobileView, setMobileView] = useState<"wa" | "dashboard">("wa");
-  const ingestedLiveIdsRef = useRef<Set<string>>(new Set());
+  const [liveSenders, setLiveSenders] = useState<
+    Array<{ senderPhone: string; senderName: string }>
+  >([]);
+
+  const ingestedLiveTxIdsRef = useRef<Set<string>>(new Set());
+  const ingestedLiveMsgIdsRef = useRef<Set<string>>(new Set());
   const pendingLiveEventIdRef = useRef<string | null>(null);
 
   // PENDING_RECHECK simulation state
@@ -65,34 +96,99 @@ export default function HomePage() {
       minute: "2-digit",
     });
 
-  // Poll /api/live-events every 2.5s so real incoming WhatsApp messages appear live
+  const refreshWaStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/whatsapp/status", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as WhatsAppStatusResponse;
+      setWaStatus(data);
+    } catch {
+      // Ignore transient error
+    }
+  }, []);
+
+  const refreshSession = useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/session", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        authConfigured: boolean;
+        authenticated: boolean;
+      };
+      setAuthConfigured(data.authConfigured);
+      setIsAuthenticated(data.authenticated);
+    } catch {
+      // Ignore transient error
+    }
+  }, []);
+
   useEffect(() => {
-    let active = true;
-    const poll = async () => {
-      try {
-        const res = await fetch("/api/live-events", { cache: "no-store" });
-        if (!res.ok || !active) return;
-        const data = (await res.json()) as {
-          events?: Array<{
-            id: string;
-            provider: string;
-            senderPhone: string;
-            senderName: string;
-            caption: string;
-            verification: VerificationResult;
-            status: string;
-          }>;
-        };
-        const events = data.events || [];
-        const fresh = events
-          .filter((e) => !ingestedLiveIdsRef.current.has(e.id))
-          .reverse();
+    const t = setTimeout(() => {
+      void refreshWaStatus();
+      void refreshSession();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [refreshWaStatus, refreshSession]);
 
-        if (fresh.length === 0) return;
+  // Poll real WhatsApp events & messages from Fonnte webhook when authenticated
+  const pollRealWhatsApp = useCallback(async () => {
+    if (!isAuthenticated) return;
+    try {
+      const res = await fetch("/api/live-events?mode=live", {
+        cache: "no-store",
+      });
+      if (res.status === 401) {
+        setIsAuthenticated(false);
+        return;
+      }
+      if (!res.ok) return;
 
-        fresh.forEach((evt) => {
-          ingestedLiveIdsRef.current.add(evt.id);
-          const v = evt.verification;
+      const data = (await res.json()) as {
+        events?: LiveTransactionPayload[];
+        messages?: LiveChatMessageRecord[];
+        conversations?: Array<{ senderPhone: string; senderName: string }>;
+      };
+
+      if (data.conversations) {
+        setLiveSenders(
+          data.conversations.map((c) => ({
+            senderPhone: c.senderPhone,
+            senderName: c.senderName,
+          }))
+        );
+      }
+
+      // 1. Ingest real WhatsApp text/media messages that are NOT already represented by a transaction
+      const rawMsgs = data.messages || [];
+      const freshMsgs = rawMsgs.filter(
+        (m) => !ingestedLiveMsgIdsRef.current.has(m.id)
+      );
+      if (freshMsgs.length > 0) {
+        freshMsgs.forEach((m) => ingestedLiveMsgIdsRef.current.add(m.id));
+        setMessages((prev) => [
+          ...prev,
+          ...freshMsgs.map((m) => ({
+            id: `wa-msg-${m.id}`,
+            sender: (m.direction === "in" ? "buyer" : "ai") as "buyer" | "ai",
+            text:
+              m.direction === "in"
+                ? `[WA Asli • ${m.senderName} (${m.senderPhone})]\n${m.text}`
+                : m.text,
+            timestamp: m.timestamp,
+          })),
+        ]);
+      }
+
+      // 2. Ingest real WhatsApp payment verification transactions
+      const txs = data.events || [];
+      const freshTxs = txs
+        .filter((t) => !ingestedLiveTxIdsRef.current.has(t.id))
+        .reverse();
+
+      if (freshTxs.length > 0) {
+        freshTxs.forEach((tx) => {
+          ingestedLiveTxIdsRef.current.add(tx.id);
+          const v = tx.verification;
 
           setChecksUsed((c) => c + 1);
           setActiveVerification(v);
@@ -100,9 +196,9 @@ export default function HomePage() {
           setMessages((prev) => [
             ...prev,
             {
-              id: `live-buyer-${evt.id}`,
+              id: `wa-tx-buyer-${tx.id}`,
               sender: "buyer",
-              text: `[LIVE WA • ${evt.provider.toUpperCase()}] ${evt.caption}`,
+              text: `[WA Asli • ${tx.senderPhone}] ${tx.caption}`,
               timestamp: v.timestamp.slice(0, 5),
               receiptImage: v.receiptPreviewUrl,
               receiptMeta: {
@@ -114,7 +210,7 @@ export default function HomePage() {
               },
             },
             {
-              id: `live-ai-${evt.id}`,
+              id: `wa-tx-ai-${tx.id}`,
               sender: "ai",
               text: v.waReply,
               timestamp: v.timestamp.slice(0, 5),
@@ -122,50 +218,64 @@ export default function HomePage() {
             },
           ]);
 
-          if (v.decision === "AUTO_APPROVED") {
-            setSeenHashes((prev) => ({
-              ...prev,
-              [v.imageHash]: `${v.transactionId} (${v.timestamp})`,
-            }));
-            setSeenRefs((prev) => ({
-              ...prev,
-              [v.noReferensi]: `${v.transactionId} (${v.timestamp})`,
-            }));
-            setPendingApproval(null);
-            pendingLiveEventIdRef.current = null;
+          if (tx.status === "APPROVED_BY_OWNER" || tx.status === "AUTO_APPROVED") {
             setSalesRecords((prev) => [
               {
                 id: v.transactionId,
                 waktu: v.timestamp,
-                namaPemesan: v.namaPemesan,
+                namaPemesan: `${tx.senderName} (${tx.senderPhone})`,
                 namaPengirim: v.namaPengirim,
                 pesanan: v.jenisPesanan,
                 nominal: v.nominalKlaim,
                 bank: v.bank,
                 noReferensi: v.noReferensi,
                 status: "SAH",
-                catatan: `Live WA (${evt.provider.toUpperCase()})`,
+                catatan: "Transaksi WA Asli (Terverifikasi)",
               },
               ...prev,
             ]);
-          } else if (v.decision === "HOLD_FOR_HUMAN_APPROVAL") {
+          } else if (tx.status === "REJECTED_BY_OWNER") {
+            setFraudCount((c) => c + 1);
+            setFraudAmount((a) => a + v.nominalKlaim);
+            setSalesRecords((prev) => [
+              {
+                id: v.transactionId,
+                waktu: v.timestamp,
+                namaPemesan: `${tx.senderName} (${tx.senderPhone})`,
+                namaPengirim: v.namaPengirim,
+                pesanan: v.jenisPesanan,
+                nominal: v.nominalKlaim,
+                bank: v.bank,
+                noReferensi: v.noReferensi,
+                status: "DITOLAK",
+                catatan: "Ditolak (WA Asli)",
+              },
+              ...prev,
+            ]);
+          } else if (tx.status === "HOLD_FOR_HUMAN_APPROVAL") {
             setPendingApproval(v);
-            pendingLiveEventIdRef.current = evt.id;
+            pendingLiveEventIdRef.current = tx.id;
           }
         });
-      } catch {
-        // Ignore transient network errors during polling
       }
-    };
+    } catch {
+      // Ignore transient polling error
+    }
+  }, [isAuthenticated]);
 
-    const interval = setInterval(poll, 2500);
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const t = setTimeout(() => {
+      void pollRealWhatsApp();
+    }, 0);
+    const interval = setInterval(pollRealWhatsApp, 2500);
     return () => {
-      active = false;
+      clearTimeout(t);
       clearInterval(interval);
     };
-  }, []);
+  }, [isAuthenticated, pollRealWhatsApp]);
 
-  // Handle 5-second countdown for PENDING_RECHECK
+  // Handle 5-second countdown for PENDING_RECHECK (website testing path)
   useEffect(() => {
     if (pendingRecheckCountdown === null) return;
 
@@ -238,6 +348,7 @@ export default function HomePage() {
     return () => clearTimeout(timer);
   }, [pendingRecheckCountdown, seenHashes, seenRefs]);
 
+  // Path A: Website Form Submission (unchanged existing mechanism)
   const processSubmission = (input: VerificationInput) => {
     if (isProcessing) return;
     setIsProcessing(true);
@@ -262,7 +373,6 @@ export default function HomePage() {
       },
     ]);
 
-    // Brief realistic verification delay (450ms)
     setTimeout(() => {
       const result = runTripleLayerVerification(input, seenHashes, seenRefs);
       setActiveVerification(result);
@@ -316,7 +426,6 @@ export default function HomePage() {
         };
         setPendingRecheckCountdown(5);
       } else {
-        // HOLD_FOR_HUMAN_APPROVAL
         setPendingApproval(result);
       }
 
@@ -330,6 +439,52 @@ export default function HomePage() {
           statusBadge: result.decision,
         },
       ]);
+
+      // Kirim notifikasi transaksi & bukti transfer ke WhatsApp pemilik toko via Fonnte (khusus form website, bukan preset demo)
+      if (!input.presetId) {
+        fetch("/api/whatsapp/notify-owner", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            verification: result,
+            isDP: input.isDP,
+            simulateBankDelay: input.simulateBankDelay,
+          }),
+        })
+          .then(async (res) => {
+            const data = (await res.json()) as {
+              ok?: boolean;
+              target?: string;
+              hasAttachment?: boolean;
+              messageId?: string | number;
+              process?: string;
+              error?: string;
+            };
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `wa-notify-${Date.now()}`,
+                sender: "system",
+                text:
+                  res.ok && data.ok
+                    ? `📲 Notifikasi transaksi${data.hasAttachment ? " + foto struk" : ""} masuk antrean Fonnte ke +${data.target} (ID: ${data.messageId || "-"}, status: ${data.process || "queued"})`
+                    : `⚠️ Gagal kirim notifikasi WA ke pemilik toko: ${data.error || "Unknown error"}`,
+                timestamp: nowTime(),
+              },
+            ]);
+          })
+          .catch(() => {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `wa-notify-err-${Date.now()}`,
+                sender: "system",
+                text: "⚠️ Koneksi gagal saat mengirim notifikasi WA ke pemilik toko.",
+                timestamp: nowTime(),
+              },
+            ]);
+          });
+      }
 
       setIsProcessing(false);
     }, 450);
@@ -350,11 +505,14 @@ export default function HomePage() {
       fetch("/api/live-events", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventId: liveEventId, action: "approve" }),
+        body: JSON.stringify({
+          eventId: liveEventId,
+          action: "approve",
+          mode: "live",
+        }),
       }).catch(() => {});
     }
 
-    // Record hash & ref so future reuse is caught
     setSeenHashes((prev) => ({
       ...prev,
       [approved.imageHash]: `${approved.transactionId} (${approved.timestamp})`,
@@ -375,7 +533,9 @@ export default function HomePage() {
         bank: approved.bank,
         noReferensi: approved.noReferensi,
         status: approved.isDP ? "DP MASUK" : "SAH",
-        catatan: "Disetujui manual oleh Pemilik Toko (HITL)",
+        catatan: liveEventId
+          ? "Disetujui manual (WA Asli • HITL)"
+          : "Disetujui manual oleh Pemilik Toko (HITL)",
       },
       ...prev,
     ]);
@@ -408,7 +568,11 @@ export default function HomePage() {
       fetch("/api/live-events", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventId: liveEventId, action: "reject" }),
+        body: JSON.stringify({
+          eventId: liveEventId,
+          action: "reject",
+          mode: "live",
+        }),
       }).catch(() => {});
     }
 
@@ -447,6 +611,7 @@ export default function HomePage() {
     setPendingApproval(null);
   };
 
+  // Reset ONLY simulation/testing state — NEVER deletes real WhatsApp customer history in liveDb
   const handleResetSandbox = () => {
     setMessages(INITIAL_MESSAGES);
     setSalesRecords([]);
@@ -457,11 +622,33 @@ export default function HomePage() {
     setPendingRecheckCountdown(null);
     pendingRecheckInputRef.current = null;
     pendingLiveEventIdRef.current = null;
-    ingestedLiveIdsRef.current.clear();
+    ingestedLiveTxIdsRef.current.clear();
+    ingestedLiveMsgIdsRef.current.clear();
     fetch("/api/live-events", { method: "DELETE" }).catch(() => {});
     setChecksUsed(0);
     setFraudCount(0);
     setFraudAmount(0);
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    setIsAuthenticated(false);
+    setLiveSenders([]);
+  };
+
+  const handleSendManualWaReply = async (target: string, message: string) => {
+    try {
+      const res = await fetch("/api/whatsapp/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target, message }),
+      });
+      if (!res.ok) return false;
+      void pollRealWhatsApp();
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   return (
@@ -471,7 +658,24 @@ export default function HomePage() {
         onResetSandbox={handleResetSandbox}
         isProcessing={isProcessing}
         checksUsed={checksUsed}
+        waStatus={waStatus}
+        onRefreshStatus={refreshWaStatus}
+        isAuthenticated={isAuthenticated}
+        onOpenAuthModal={() => setShowAuthModal(true)}
+        onLogout={handleLogout}
       />
+
+      {showAuthModal && (
+        <LiveAuthGate
+          authConfigured={authConfigured}
+          onClose={() => setShowAuthModal(false)}
+          onLoginSuccess={() => {
+            setIsAuthenticated(true);
+            setShowAuthModal(false);
+            refreshSession();
+          }}
+        />
+      )}
 
       <main className="flex-1 max-w-[1600px] w-full mx-auto px-3 sm:px-4 py-3 sm:py-4">
         {/* Mobile Panel Switcher */}
@@ -504,7 +708,7 @@ export default function HomePage() {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* Left Panel: WhatsApp Business Simulator */}
+          {/* Left Panel: Toko Berkah Jaya WhatsApp Panel (existing form + real WA stream) */}
           <div
             className={`lg:col-span-5 ${
               mobileView === "wa" ? "block" : "hidden lg:block"
@@ -514,6 +718,9 @@ export default function HomePage() {
               messages={messages}
               onSubmitProof={processSubmission}
               isProcessing={isProcessing}
+              businessNumber={waStatus?.businessNumber || "6285175397197"}
+              liveSenders={isAuthenticated ? liveSenders : []}
+              onSendManualWaReply={handleSendManualWaReply}
             />
           </div>
 

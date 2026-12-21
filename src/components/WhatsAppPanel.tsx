@@ -21,6 +21,9 @@ interface WhatsAppPanelProps {
   messages: ChatMessage[];
   onSubmitProof: (input: VerificationInput) => void;
   isProcessing: boolean;
+  businessNumber?: string;
+  liveSenders?: Array<{ senderPhone: string; senderName: string }>;
+  onSendManualWaReply?: (target: string, message: string) => Promise<boolean>;
 }
 
 interface OcrNotice {
@@ -34,7 +37,13 @@ export function WhatsAppPanel({
   messages,
   onSubmitProof,
   isProcessing,
+  businessNumber = "6285175397197",
+  liveSenders = [],
+  onSendManualWaReply,
 }: WhatsAppPanelProps) {
+  const [manualTarget, setManualTarget] = useState("");
+  const [manualText, setManualText] = useState("");
+  const [isSendingManual, setIsSendingManual] = useState(false);
   const [namaPemesan, setNamaPemesan] = useState("Dewi Lestari");
   const [jenisPesanan, setJenisPesanan] = useState("1x Paket Snack Box");
   const [nominalText, setNominalText] = useState("125000");
@@ -204,7 +213,7 @@ export function WhatsAppPanel({
             <div className="flex items-center gap-1.5">
               <h2 className="text-sm font-bold">Toko Berkah Jaya</h2>
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-400/20 text-emerald-100 font-medium">
-                WA Business • Sahin AI
+                +{businessNumber} • Fonnte • Gemini
               </span>
             </div>
             <p className="text-[11px] text-emerald-100/90">
@@ -303,6 +312,45 @@ export function WhatsAppPanel({
           </div>
         )}
       </div>
+
+      {/* Quick Manual Reply Bar (only visible when authenticated & real WA customers exist) */}
+      {liveSenders.length > 0 && onSendManualWaReply && (
+        <div className="px-3 py-2 bg-emerald-50 border-t border-emerald-200 flex items-center gap-1.5 shrink-0">
+          <select
+            value={manualTarget || liveSenders[0].senderPhone}
+            onChange={(e) => setManualTarget(e.target.value)}
+            className="px-2 py-1 text-[11px] border border-emerald-300 rounded-md bg-white text-slate-700 max-w-[130px]"
+          >
+            {liveSenders.map((s) => (
+              <option key={s.senderPhone} value={s.senderPhone}>
+                {s.senderName} ({s.senderPhone.slice(-4)})
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            value={manualText}
+            onChange={(e) => setManualText(e.target.value)}
+            placeholder="Balas WA asli pelanggan..."
+            className="flex-1 px-2 py-1 text-[11px] border border-emerald-300 rounded-md bg-white focus:outline-none"
+          />
+          <button
+            type="button"
+            disabled={isSendingManual || !manualText.trim()}
+            onClick={async () => {
+              const target = manualTarget || liveSenders[0].senderPhone;
+              if (!target || !manualText.trim()) return;
+              setIsSendingManual(true);
+              const ok = await onSendManualWaReply(target, manualText.trim());
+              if (ok) setManualText("");
+              setIsSendingManual(false);
+            }}
+            className="px-2.5 py-1 rounded-md bg-[#075E54] hover:bg-[#064e46] disabled:opacity-50 text-white text-[11px] font-semibold cursor-pointer"
+          >
+            {isSendingManual ? "..." : "Balas WA"}
+          </button>
+        </div>
+      )}
 
       {/* Buyer Input Form */}
       <form
