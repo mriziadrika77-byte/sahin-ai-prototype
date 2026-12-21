@@ -33,6 +33,9 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 
+# local persistent database for live mode
+.data/
+
 # vercel
 .vercel
 
