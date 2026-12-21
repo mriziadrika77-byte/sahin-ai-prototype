@@ -25,6 +25,7 @@ export interface VerificationInput {
   presetId?: PresetId;
   simulateBankDelay?: boolean;
   isDP?: boolean;
+  isLiveMode?: boolean;
 }
 
 export function computeSimpleHash(input: string): string {
@@ -220,7 +221,9 @@ export function runTripleLayerVerification(
     "TIDAK_COCOK";
   let senderMismatchNote: string | undefined;
 
-  if (input.simulateBankDelay) {
+  if (input.isLiveMode) {
+    matchStatus = "TIDAK_COCOK";
+  } else if (input.simulateBankDelay) {
     matchStatus = "BANK_DELAY";
   } else {
     // Prioritize exact nominal + bank (or exact nominal)
@@ -269,6 +272,9 @@ export function runTripleLayerVerification(
     )} vs Mutasi ${formatRupiah(matchedMutasi.nominal)} (selisih ${formatRupiah(
       Math.abs(diff)
     )}). Perlu konfirmasi pemilik toko.`;
+  } else if (input.isLiveMode) {
+    layer3Detail =
+      "Menunggu verifikasi manual — integrasi mutasi bank real (SNAP BI) belum terhubung (data mutasi saat ini masih simulasi).";
   } else {
     layer3Detail = `Tidak ditemukan mutasi masuk sebesar ${formatRupiah(
       input.nominalKlaim
@@ -297,9 +303,13 @@ export function runTripleLayerVerification(
   }
   if (matchStatus === "TIDAK_COCOK") {
     holdReasons.push(
-      `Lapis 3 (Mutasi Bank): Nominal ${formatRupiah(
-        input.nominalKlaim
-      )} tidak ditemukan di mutasi masuk.`
+      input.isLiveMode
+        ? `Lapis 3 (Mutasi Bank): Pembayaran WhatsApp asli (${formatRupiah(
+            input.nominalKlaim
+          )}) wajib diperiksa manual oleh pemilik toko hingga mutasi bank real terhubung.`
+        : `Lapis 3 (Mutasi Bank): Nominal ${formatRupiah(
+            input.nominalKlaim
+          )} tidak ditemukan di mutasi masuk.`
     );
   } else if (matchStatus === "SELISIH_TIPIS") {
     holdReasons.push(
