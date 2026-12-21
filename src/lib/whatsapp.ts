@@ -1,4 +1,5 @@
 import { WhatsAppProvider } from "./liveStore";
+import { sendFonnteMessage } from "./fonnte";
 
 const GRAPH_API_VERSION = "v21.0";
 
@@ -49,35 +50,7 @@ export async function sendFonnteWhatsAppText(
   to: string,
   body: string
 ): Promise<{ ok: boolean; simulated?: boolean; error?: string }> {
-  const token = process.env.FONNTE_TOKEN;
-  if (!token) {
-    console.info(`[Sahin AI Fonnte Simulation] To: ${to} | Message: ${body}`);
-    return { ok: true, simulated: true };
-  }
-
-  try {
-    const formData = new URLSearchParams();
-    formData.append("target", to);
-    formData.append("message", body);
-
-    const res = await fetch("https://api.fonnte.com/send", {
-      method: "POST",
-      headers: {
-        Authorization: token,
-      },
-      body: formData,
-    });
-
-    if (!res.ok) {
-      return { ok: false, error: await res.text() };
-    }
-    return { ok: true };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "Unknown error",
-    };
-  }
+  return sendFonnteMessage({ target: to, message: body });
 }
 
 export async function sendWhatsAppReply(
