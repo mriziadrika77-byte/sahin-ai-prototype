@@ -96,3 +96,38 @@ export interface SalesRecord {
 
 export type PresetId = "preset-1" | "preset-2" | "preset-3" | "preset-4";
 
+export type AppMode = "demo" | "live";
+
+export type WhatsAppConnectionStatus =
+  | "Connected"
+  | "Disconnected"
+  | "Configuration Required"
+  | "Connection Error";
+
+export interface WhatsAppStatusResponse {
+  mode: AppMode;
+  businessNumber: string;
+  status: WhatsAppConnectionStatus;
+  detail: string;
+  deviceName?: string;
+  devicePhone?: string;
+  quota?: string | number;
+  geminiStatus?: "Gemini Connected" | "Gemini Error" | "Configuration Required";
+  geminiDetail?: string;
+  geminiModel?: string;
+  webhookActive?: boolean;
+  checkedAt: string;
+}
+
+export interface LiveChatMessageRecord {
+  id: string;
+  senderPhone: string;
+  senderName: string;
+  direction: "in" | "out";
+  text: string;
+  mediaUrl?: string;
+  timestamp: string;
+  createdAt: number;
+  messageId?: string;
+}
+

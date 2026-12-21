@@ -1,17 +1,24 @@
 import { BankName } from "@/types/sahin";
+import { analyzeReceiptWithGemini } from "./gemini";
 
 export interface OcrExtractedReceipt {
+  isReceipt: boolean;
+  isClear: boolean;
   nominal: number;
   bank: BankName;
   namaPengirim?: string;
+  namaPenerima?: string;
+  tanggalWaktu?: string;
   noReferensi?: string;
+  indikasiManipulasi?: boolean;
+  alasan?: string;
   ocrSource: "gemini-vision" | "caption-fallback";
 }
 
 export function parseAmountFromText(text: string): number {
   const cleaned = text.replace(/[.,](?=\d{3}\b)/g, "");
   const match = cleaned.match(/\d{4,9}/);
-  return match ? parseInt(match[0], 10) : 185000;
+  return match ? parseInt(match[0], 10) : 0;
 }
 
 export function parseBankFromText(text: string): BankName {
@@ -24,76 +31,58 @@ export function parseBankFromText(text: string): BankName {
   return "BCA";
 }
 
+function normalizeBank(raw: string, fallbackText: string): BankName {
+  const upper = raw.toUpperCase();
+  if (upper.includes("MANDIRI")) return "Mandiri";
+  if (upper.includes("BRI")) return "BRI";
+  if (upper.includes("SEABANK")) return "SeaBank";
+  if (upper.includes("DANA")) return "DANA";
+  if (upper.includes("GOPAY")) return "GoPay";
+  if (upper.includes("BCA")) return "BCA";
+  return parseBankFromText(fallbackText);
+}
+
 export async function extractReceiptWithGemini(params: {
   imageBuffer?: Buffer;
   mimeType?: string;
   fallbackText: string;
 }): Promise<OcrExtractedReceipt> {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const fallbackNominal = parseAmountFromText(params.fallbackText);
   const fallback: OcrExtractedReceipt = {
-    nominal: parseAmountFromText(params.fallbackText),
+    isReceipt: true,
+    isClear: fallbackNominal > 0,
+    nominal: fallbackNominal || 185000,
     bank: parseBankFromText(params.fallbackText),
     ocrSource: "caption-fallback",
   };
 
-  if (!apiKey || !params.imageBuffer) {
+  if (!process.env.GEMINI_API_KEY?.trim() || !params.imageBuffer) {
     return fallback;
   }
 
   try {
     const base64 = params.imageBuffer.toString("base64");
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                {
-                  text: `Ekstrak data dari struk transfer bank/e-wallet Indonesia ini. Jawab HANYA JSON valid tanpa markdown dengan format: {"nominal": number, "bank": "BCA"|"Mandiri"|"BRI"|"SeaBank"|"DANA"|"GoPay", "namaPengirim": string, "noReferensi": string}. Jika tidak yakin bank, pilih "BCA".`,
-                },
-                {
-                  inlineData: {
-                    mimeType: params.mimeType || "image/jpeg",
-                    data: base64,
-                  },
-                },
-              ],
-            },
-          ],
-          generationConfig: { temperature: 0.1 },
-        }),
-      }
-    );
-
-    if (!res.ok) return fallback;
-    const data = await res.json();
-    const rawText: string =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) return fallback;
-
-    const parsed = JSON.parse(jsonMatch[0]) as {
-      nominal?: number;
-      bank?: BankName;
-      namaPengirim?: string;
-      noReferensi?: string;
-    };
+    const analysis = await analyzeReceiptWithGemini({
+      imageBase64: base64,
+      mimeType: params.mimeType || "image/jpeg",
+      caption: params.fallbackText,
+    });
 
     return {
-      nominal:
-        typeof parsed.nominal === "number" && parsed.nominal > 0
-          ? parsed.nominal
-          : fallback.nominal,
-      bank: parsed.bank || fallback.bank,
-      namaPengirim: parsed.namaPengirim,
-      noReferensi: parsed.noReferensi,
+      isReceipt: analysis.isReceipt,
+      isClear: analysis.isClear,
+      nominal: analysis.nominal > 0 ? analysis.nominal : fallbackNominal,
+      bank: normalizeBank(analysis.bank, params.fallbackText),
+      namaPengirim: analysis.namaPengirim || undefined,
+      namaPenerima: analysis.namaPenerima || undefined,
+      tanggalWaktu: analysis.tanggalWaktu || undefined,
+      noReferensi: analysis.noReferensi || undefined,
+      indikasiManipulasi: analysis.indikasiManipulasi,
+      alasan: analysis.alasan || undefined,
       ocrSource: "gemini-vision",
     };
-  } catch {
+  } catch (err) {
+    console.error("[Gemini OCR Fallback]", err);
     return fallback;
   }
 }
-
